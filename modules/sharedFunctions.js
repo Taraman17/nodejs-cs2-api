@@ -291,6 +291,16 @@ Workshop maps not available.`);
     }
     workshopMapIds.push(...cfg.workshopMaps);
 
+    const seenMapIds = new Set(officialMapIds.map(String));
+    workshopMapIds = workshopMapIds.filter((mapId) => {
+      const normalizedMapId = String(mapId);
+      if (seenMapIds.has(normalizedMapId)) {
+        return false;
+      }
+      seenMapIds.add(normalizedMapId);
+      return true;
+    });
+
     if (workshopMapIds.length > 0) {
       logger.debug("getting workshop maps details");
       try {
@@ -309,6 +319,7 @@ Workshop maps not available.`);
         logger.warn("No workshop map details available.");
       }
     }
+
     if (mapdetails.length > 1) {
       mapdetails.sort((a, b) => a.title.localeCompare(b.title));
     }
