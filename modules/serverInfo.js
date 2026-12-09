@@ -4,6 +4,7 @@ const logger = require("./logger");
 class ServerInfo {
   #serverState;
 
+  #gameMode = ""; // "casual", "competitive", "wingman", "retakes", "armsrace", "deathmatch", "custom"
   #map = "";
   #mapsAvail = [];
   #mapsDetails = [
@@ -68,6 +69,14 @@ class ServerInfo {
 
   set serverState(newVal) {
     this.#serverState = newVal;
+  }
+
+  get gameMode() {
+    return this.#gameMode;
+  }
+  set gameMode(newGameMode) {
+    this.#gameMode = newGameMode;
+    this.serverInfoChanged.emit("change");
   }
 
   get map() {

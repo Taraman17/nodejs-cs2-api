@@ -17,6 +17,7 @@
  * @requires ./modules/serverInfo.js
  * @requires ./modules/configClass.js
  * @requires ./modules/sharedFunctions.js
+ * @requires ./modules/gameModes.js
  */
 
 const express = require("express");
@@ -33,6 +34,7 @@ const logger = require("./modules/logger.js");
 const serverInfo = require("./modules/serverInfo.js");
 const cfg = require("./modules/configClass.js");
 const sf = require("./modules/sharedFunctions.js");
+const { nameOfGameMode } = require("./modules/gameModes.js");
 
 cfg.localIp = require("local-ip")(cfg.iface);
 let http;
@@ -75,6 +77,22 @@ exec("/bin/ps -A", (error, stdout, stderr) => {
   }
 });
 
+const parseCvar = (answer) => {
+  const match = /=\s*"?(\d+)"?/.exec(answer);
+  return match ? Number(match[1]) : null;
+};
+
+async function queryGameMode() {
+  const [gameType, gameMode] = await Promise.all([
+    sf.executeRcon("game_type").then(parseCvar),
+    sf.executeRcon("game_mode").then(parseCvar),
+  ]);
+  if (gameType === null || gameMode === null) {
+    return "unknown";
+  }
+  return nameOfGameMode(gameType, gameMode);
+}
+
 // Event Emitters
 const controlEmitter = require("./modules/controlEmitter.js");
 
@@ -108,6 +126,14 @@ controlEmitter.on("exec", (operation, action) => {
         // just ignore for now.
       }
     });
+    queryGameMode()
+      .then((name) => {
+        serverInfo.gameMode = name;
+      })
+      .catch((err) => {
+        logger.warn(`Game mode could not be determined: ${err}`);
+        serverInfo.gameMode = "unknown";
+      });
     sf.reloadMaplist()
       .then(() => {
         // Be happy and do nothing

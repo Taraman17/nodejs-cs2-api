@@ -8,6 +8,9 @@
  * @requires ./serverInfo.js
  * @requires ./controlEmitter.js
  * @requires ./sharedFunctions.js
+ * @requires ./dockerUp.js
+ * @requires ./updateProgress.js
+ * @requires ./gameModes.js
  */
 
 const { exec } = require("child_process");
@@ -21,6 +24,14 @@ var controlEmitter = require("./controlEmitter.js");
 const sf = require("./sharedFunctions.js");
 const dockerUp = require("./dockerUp.js");
 const reportUpdateProgress = require("./updateProgress.js");
+const { resolveGameMode } = require("./gameModes.js");
+
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function waitForAuthResult(res, onSuccess, onFailure) {
   let settled = false;
@@ -55,6 +66,86 @@ function waitForAuthResult(res, onSuccess, onFailure) {
   controlEmitter.on("exec", handleAuthResult);
   res.once("close", cleanup);
   timeout = setTimeout(() => finish(onFailure), 60000);
+}
+
+function buildMapchangeCommand(map, reload) {
+  // On reload, the map is already running, so we don't need to check the map list.
+  if (map.official || reload) return `map ${map.name}`;
+  if (map.workshopID != "") return `host_workshop_map ${map.workshopID}`;
+  return `ds_workshop_changelevel ${map.name}`;
+}
+
+function changeMap(mapArg, reload = false) {
+  if (serverInfo.serverState.operationPending != "none") {
+    logger.warn(
+      `Mapchange triggered, while ${serverInfo.serverState.operationPending} pending.`,
+    );
+    return Promise.reject(
+      new ApiError(
+        503,
+        `Another Operation is Pending: ${serverInfo.serverState.operationPending}`,
+      ),
+    );
+  }
+
+  // On reload, for workshop maps, we use a minimal map object for
+  // compatibility with the rest of the function.
+  const map = reload
+    ? (sf.getMap(mapArg) ?? { name: mapArg, official: false })
+    : sf.getMap(mapArg);
+
+  if (map == undefined) {
+    return Promise.reject(new ApiError(501, `Map ${mapArg} not available`));
+  }
+
+  controlEmitter.emit("exec", "mapchange", "start");
+
+  return sf
+    .executeRcon(buildMapchangeCommand(map, reload))
+    .then((answer) => {
+      if (
+        // This answer is only received for official maps, not for workshop maps.
+        map.official &&
+        answer.indexOf(
+          `CHostStateMgr::QueueNewRequest( Changelevel (${map.name})`,
+        ) == -1
+      ) {
+        throw new ApiError(501, `Mapchange failed: ${answer}`);
+      }
+
+      const completion = new Promise((resolve, reject) => {
+        const onExec = (operation, action) => {
+          if (operation == "mapchange" && action == "end") {
+            cleanup();
+            resolve();
+          }
+        };
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new ApiError(501, "Mapchange failed - timeout"));
+        }, 30000);
+        const cleanup = () => {
+          clearTimeout(timer);
+          controlEmitter.removeListener("exec", onExec);
+        };
+        controlEmitter.on("exec", onExec);
+      });
+
+      if (cfg.webSockets) {
+        // Answer immediately, the result will be sent via WebSocket.
+        completion.catch(() =>
+          controlEmitter.emit("exec", "mapchange", "fail"),
+        );
+        return;
+      }
+      return completion;
+    })
+    .catch((err) => {
+      controlEmitter.emit("exec", "mapchange", "fail");
+      throw err instanceof ApiError
+        ? err
+        : new ApiError(501, `RCON error: ${err.toString()}`);
+    });
 }
 
 //--------------------------- V1.0 ----------------------------//
@@ -637,7 +728,9 @@ router.get("/control/kill", (req, res) => {
           `docker compose -f ${cfg.dockerfile} down`,
           (error, stdout, stderr) => {
             if (error) {
-              logger.error(`Could not stop Docker container: ${error}, ${stderr}`);
+              logger.error(
+                `Could not stop Docker container: ${error}, ${stderr}`,
+              );
               res
                 .status(501)
                 .json({ error: "Could not kill csgo server process" });
@@ -730,6 +823,66 @@ router.get("/control/update", (req, res) => {
   }
 });
 
+// change game_mode
+/**
+ * @apiDescription Change Game Mode
+ *
+ * @api {post} /control/changeGameMode
+ * @apiVersion 1.0
+ * @apiName changeGameMode
+ * @apiGroup Control
+ *
+ * @apiParam {String="casual","competitive","wingman","retakes","rush","armsrace","demolition","deathmatch","custom","cooperative","coopmission","skirmish","survival"} mode
+ * @apiParam {string|number}  map     name, title or workshopID of a map.
+ * @apiParam {boolean}     [reload=true]  if the map is reloaded after the gamemode change.
+ * @apiParamExample {json} GameMode-example
+ *    { "mode": "wingman", "reload": false }
+ *
+ * @apiSuccess {boolean} success
+ * @apiSuccessExample {json}
+ *    HTTP/1.1 200 OK
+ *   { "success": true }
+ * @apiError {string} error
+ * @apiErrorExample {json}
+ *   HTTP/1.1 501 Internal Server Error
+ *  { "error": "RCON error: Unable to write to socket" }
+ */
+router.get("/control/changeGameMode", async (req, res) => {
+  const { mode, map, reload } = req.query;
+
+  let values;
+  try {
+    values = resolveGameMode(mode);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  try {
+    if (serverInfo.serverState.operationPending != "none") {
+      throw new ApiError(
+        503,
+        `Another Operation is Pending: ${serverInfo.serverState.operationPending}`,
+      );
+    }
+    await sf.executeRcon(
+      `game_type ${values.game_type}; game_mode ${values.game_mode}`,
+    );
+
+    if (map) {
+      await changeMap(map);
+    } else if (String(reload) !== "false") {
+      if (!serverInfo.map)
+        throw new ApiError(409, "Current map unknown, cannot reload");
+      await changeMap(serverInfo.map, true);
+    }
+
+    serverInfo.gameMode = mode;
+    res.json({ success: true });
+  } catch (err) {
+    res.status(err.status ?? 500).json({ error: err.message });
+  }
+});
+
 // change map
 /**
  * @apiDescription Change Map
@@ -753,93 +906,9 @@ router.get("/control/update", (req, res) => {
  *     { "error": "RCON error: Unable to write to socket" }
  */
 router.get("/control/changemap", (req, res) => {
-  var args = req.query;
-  if (serverInfo.serverState.operationPending == "none") {
-    controlEmitter.emit("exec", "mapchange", "start");
-    // only try to change map, if it exists on the server.
-    let map = sf.getMap(args.map);
-    if (map != undefined) {
-      let mapchangeCommand = "";
-      if (map.official) {
-        mapchangeCommand = `map ${map.name}`;
-      } else {
-        if (map.workshopID != "") {
-          mapchangeCommand = `host_workshop_map ${map.workshopID}`;
-        } else {
-          mapchangeCommand = `ds_workshop_changelevel ${map.name}`;
-        }
-      }
-
-      sf.executeRcon(mapchangeCommand)
-        .then((answer) => {
-          // Answer on success (unfortunately only available for official maps):
-          // Changelevel to de_nuke
-          // changelevel "de_nuke"
-          // CHostStateMgr::QueueNewRequest( Changelevel (de_nuke), 5 )
-          //
-          // Answer on failure:
-          // changelevel de_italy:  invalid map name
-          if (
-            map.official &&
-            answer.indexOf(
-              `CHostStateMgr::QueueNewRequest( Changelevel (${map.name})`,
-            ) == -1
-          ) {
-            // If the mapchange command fails, return failure immediately
-            res.status(501).json({ error: `Mapchange failed: ${answer}` });
-            controlEmitter.emit("exec", "mapchange", "fail");
-          } else {
-            let mapchangeFinished = false;
-            let mapchangeTimeout;
-            const finishMapchange = (success) => {
-              if (mapchangeFinished) {
-                return;
-              }
-              mapchangeFinished = true;
-              clearTimeout(mapchangeTimeout);
-              controlEmitter.removeListener("exec", mapchangeCompleted);
-
-              if (!cfg.webSockets && success) {
-                res.json({ success: true });
-              } else if (!success) {
-                if (!cfg.webSockets) {
-                  res.status(501).json({ error: "Mapchange failed - timeout" });
-                }
-                controlEmitter.emit("exec", "mapchange", "fail");
-              }
-            };
-            const mapchangeCompleted = (operation, action) => {
-              if (operation == "mapchange" && action == "end") {
-                finishMapchange(true);
-              }
-            };
-
-            controlEmitter.on("exec", mapchangeCompleted);
-            mapchangeTimeout = setTimeout(() => {
-              finishMapchange(false);
-            }, 30000);
-
-            if (cfg.webSockets) {
-              res.json({ success: true });
-            }
-          }
-        })
-        .catch((err) => {
-          res.status(501).json({ error: `RCON error: ${err.toString()}` });
-          controlEmitter.emit("exec", "mapchange", "fail");
-        });
-    } else {
-      res.status(501).json({ error: `Map ${args.map} not available` });
-      controlEmitter.emit("exec", "mapchange", "fail");
-    }
-  } else {
-    logger.warn(
-      `Mapchange triggered, while ${serverInfo.serverState.operationPending} pending.`,
-    );
-    res.status(503).json({
-      error: `Another Operation is Pending: ${serverInfo.serverState.operationPending}`,
-    });
-  }
+  changeMap(req.query.map)
+    .then(() => res.json({ success: true }))
+    .catch((err) => res.status(err.status ?? 500).json({ error: err.message }));
 });
 
 /**

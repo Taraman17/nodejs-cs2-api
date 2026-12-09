@@ -344,7 +344,7 @@ Workshop maps not available.`);
  * @return {boolean}          if the map was found in the details.
  */
 function getMap(mapToFind) {
-  let returnMap;
+  let returnMap = undefined;
   serverInfo.mapsDetails.forEach((map) => {
     if (
       map.workshopID === mapToFind ||

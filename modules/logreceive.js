@@ -47,7 +47,7 @@ router.post('/log', (req, res) => {
                     serverInfo.map = mapstring;
                 }
                 serverInfo.pause = false;
-                // since 'started map' is also reported on server-start, only emit on mapchange.
+                // since 'Loading map' is also reported on server-start, only emit on mapchange.
                 if (serverInfo.serverState.operationPending == 'mapchange') {
                     controlEmitter.emit('exec', 'mapchange', 'end');
                 }

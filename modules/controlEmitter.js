@@ -7,7 +7,7 @@ var controlEmitter = new events.EventEmitter();
 /**
  * Control execution event. Tells the start and end of control routines.
  * @event controlEmitter#exec
- * @property {string} operation (start, stop, update, mapchange)
+ * @property {string} operation (start, stop, update, mapchange, gamemode)
  * @property {string} action (start, end, fail)
  */
 /**
