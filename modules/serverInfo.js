@@ -315,6 +315,8 @@ class ServerInfo {
   // Methods
   getAll() {
     return {
+      gameModesAvail: this.#gameModesAvail,
+      gameMode: this.#gameMode,
       map: this.#map,
       mapsAvail: this.mapList(),
       mapsDetails: this.mapDetails(),
@@ -337,6 +339,8 @@ class ServerInfo {
 
   reset() {
     // Method to be called on server quit.
+    this.#gameModesAvail = [];
+    this.#gameMode = "";
     this.#map = "";
     this.#mapsAvail = [];
     this.#mapsDetails = [];
