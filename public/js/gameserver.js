@@ -201,6 +201,15 @@ function kickPlayer(event) {
   });
 }
 
+function changeGameMode() {
+  let gameMode = $("#gamemodes").val();
+  sendGet(`${apiPath}/control/changeGameMode`, `mode=${gameMode}`, (data) => {
+    if (data.success) {
+      $("#popupCaption").text(`Changing Game Mode`);
+    }
+  });
+}
+
 function getMaps() {
   function getServerInfo() {
     return Promise.resolve(sendGet(`${apiPath}/info/serverInfo`));
@@ -416,6 +425,13 @@ $(document).ready(() => {
             $(`#${player.team.toLowerCase()}Players`).show(0);
           }
         }
+        $("#gamemodes").empty
+        for (let i = 0; i < serverInfo.gameModesAvail.length; i++) {
+          var newOption = document.createElement("option");
+          newOption.value = newOption.text = serverInfo.gameModesAvail[i];
+          $("#gamemodes").append(newOption);
+        }
+        $("#gamemodes").val(serverInfo.gameMode);
         if (serverInfo.pause) {
           $("#pause-overlay").css("top", $("#serverControl").position().top);
           $("#pause-overlay").css(

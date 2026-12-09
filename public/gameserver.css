@@ -199,8 +199,9 @@ input:disabled {
 select {
     color: #DB4913;
     background-color: transparent;
-    font-size: 1em;
+    font-size: 1.2em;
     margin-left: 2em;
+    margin-top: 15px;
 }
 
 #mapSelector {
