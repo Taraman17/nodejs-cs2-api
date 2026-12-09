@@ -1,9 +1,11 @@
 const events = require("events");
 const logger = require("./logger");
+const { GAME_MODE_LIST } = require("./gameModes.js");
 
 class ServerInfo {
   #serverState;
 
+  #gameModesAvail = GAME_MODE_LIST;
   #gameMode = ""; // "casual", "competitive", "wingman", "retakes", "armsrace", "deathmatch", "custom"
   #map = "";
   #mapsAvail = [];
@@ -71,6 +73,9 @@ class ServerInfo {
     this.#serverState = newVal;
   }
 
+  get gameModesAvail() {
+    return this.#gameModesAvail;
+  }
   get gameMode() {
     return this.#gameMode;
   }
@@ -241,9 +246,8 @@ class ServerInfo {
     if (
       this.#players.find((x) => x.steamID === newPlayer.steamID) !== undefined
     ) {
-      this.#players.find(
-        (x) => x.steamID === newPlayer.steamID
-      ).disconnected = false;
+      this.#players.find((x) => x.steamID === newPlayer.steamID).disconnected =
+        false;
     } else {
       newPlayer.team = "U";
       newPlayer.kills = 0;
@@ -275,20 +279,34 @@ class ServerInfo {
   }
 
   recordKill(data) {
-    var killPlayer = this.#players.find((x) => x.steamID === data.killer_steamid);
+    var killPlayer = this.#players.find(
+      (x) => x.steamID === data.killer_steamid,
+    );
     if (killPlayer !== undefined) {
       killPlayer.kills += 1;
     } else {
-      this.assignPlayer(data.killer_name, data.killer_steamid, data.killer_team);
+      this.assignPlayer(
+        data.killer_name,
+        data.killer_steamid,
+        data.killer_team,
+      );
       killPlayer = this.#players.find((x) => x.steamID === data.killer_steamid);
       killPlayer.kills += 1;
     }
-    var victimPlayer = this.#players.find((x) => x.steamID === data.victim_steamid);
+    var victimPlayer = this.#players.find(
+      (x) => x.steamID === data.victim_steamid,
+    );
     if (victimPlayer !== undefined) {
       victimPlayer.deaths += 1;
     } else {
-      this.assignPlayer(data.victim_name, data.victim_steamid, data.victim_team);
-      victimPlayer = this.#players.find((x) => x.steamID === data.victim_steamid);
+      this.assignPlayer(
+        data.victim_name,
+        data.victim_steamid,
+        data.victim_team,
+      );
+      victimPlayer = this.#players.find(
+        (x) => x.steamID === data.victim_steamid,
+      );
       victimPlayer.deaths += 1;
     }
     this.serverInfoChanged.emit("change");

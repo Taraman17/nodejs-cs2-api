@@ -22,6 +22,8 @@ const GAME_MODE_NAMES = Object.freeze(
   )
 );
 
+const GAME_MODE_LIST = Object.freeze(Object.keys(GAME_MODES));
+
 function resolveGameMode(name) {
   const normalized = String(name).toLowerCase();
   if (!Object.hasOwn(GAME_MODES, normalized)) {
@@ -35,6 +37,7 @@ function nameOfGameMode(type, mode) {
 }
 
 module.exports = {
+  GAME_MODE_LIST,
   resolveGameMode,
   nameOfGameMode,
 };
